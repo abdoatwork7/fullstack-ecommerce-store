@@ -25,6 +25,7 @@ before(async () => {
 after(async () => { server?.close(); await db?.$disconnect() })
 
 test('authentication', async () => {
+  assert.deepEqual((await call('/api/store-settings')).body, { shippingFee: 25 })
   assert.equal((await call('/api/admin/dashboard')).status, 401)
   assert.equal((await call('/api/admin/login', 'POST', { username: tag, password: 'wrong' })).status, 401)
   const res = await call('/api/admin/login', 'POST', { username: tag, password })

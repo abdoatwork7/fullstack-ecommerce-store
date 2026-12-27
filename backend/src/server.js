@@ -28,6 +28,7 @@ app.get('/api/products/:slug', async (req, res) => {
   if (!p) throw fail(404, 'Product not found')
   res.json(p)
 })
+app.get('/api/store-settings', (req, res) => res.json({ shippingFee: FEE }))
 app.get('/api/categories', async (req, res) => res.json(await db.category.findMany({ orderBy: { name: 'asc' } })))
 
 const text = (min, max) => z.string().trim().min(min).max(max)

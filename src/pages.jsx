@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { PRODUCTS, CATEGORIES } from './products'
 import { STORE, money } from './config'
@@ -64,6 +64,20 @@ export function Product() {
 const FIELDS = [['name', 'Full name', 'name'], ['phone', 'Phone number', 'tel'], ['address', 'Full delivery address', 'street-address'], ['city', 'City / Governorate', 'address-level1']]
 export function Cart() {
   const { items, setQty, remove, clear, total } = useCart()
+  const [shippingFee, setShippingFee] = useState(null)
+  const [shippingError, setShippingError] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    fetch('/api/store-settings')
+      .then((res) => {
+        if (!res.ok) throw new Error('Could not load shipping fee')
+        return res.json()
+      })
+      .then((data) => { if (active) setShippingFee(Number(data.shippingFee)) })
+      .catch(() => { if (active) setShippingError(true) })
+    return () => { active = false }
+  }, [])
   const [form, setForm] = useState({ name: '', phone: '', address: '', city: '', email: '', notes: '', paymentMethod: 'COD' })
   const [errors, setErrors] = useState({})
   const [order, setOrder] = useState(null)
@@ -111,8 +125,11 @@ export function Cart() {
           <input className="field !w-20" type="number" min="1" max="99" value={i.qty} aria-label={'Quantity of ' + i.product.name} onChange={(e) => { setQty(i, Number(e.target.value)) }} />
           <button className="ml-4 underline" onClick={() => { remove(i) }}>Remove</button></div>
       </div>)}
-      <p className="mt-4 flex justify-between text-xl"><span>Subtotal</span><b>{money(total)}</b></p>
-      <p className="text-sm text-neutral-600">Any delivery fee is added to your order total.</p>
+      <div className="mt-4 space-y-2 border-t pt-4">
+        <p className="flex justify-between"><span>Subtotal</span><b>{money(total)}</b></p>
+        <p className="flex justify-between"><span>Shipping fee</span><b>{shippingFee === null ? (shippingError ? 'Unavailable' : 'Loading...') : money(shippingFee)}</b></p>
+        {shippingFee !== null && <p className="flex justify-between text-xl"><span>Total</span><b>{money(total + shippingFee)}</b></p>}
+      </div>
     </section>
     <form onSubmit={submit} noValidate className="space-y-4"><h2>Delivery details</h2>
       {FIELDS.map(([k, label, ac]) => <label key={k} className="block">{label}<input className="field" autoComplete={ac} value={form[k]} aria-invalid={!!errors[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />{errors[k] && <span role="alert" className="text-sm text-red-700">{errors[k]}</span>}</label>)}
