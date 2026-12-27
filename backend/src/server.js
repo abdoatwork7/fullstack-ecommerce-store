@@ -36,10 +36,12 @@ const Order = z.object({
   phone: z.string().transform((s) => s.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[\s-]/g, '')).pipe(z.string().regex(/^\+?\d{8,15}$/, 'Enter 8 to 15 digits')),
   email: z.union([z.literal(''), z.string().email().max(150)]).optional(),
   notes: z.string().max(500).optional(),
+  paymentMethod: z.enum(['COD', 'INSTAPAY', 'WALLET']).default('COD'),
   items: z.array(z.object({ productId: z.number().int().positive(), quantity: z.number().int().min(1).max(99), variant: z.string().max(50).optional() })).min(1).max(50),
 })
+
 app.post('/api/orders', limit(20), async (req, res) => {
-  const { items, notes, email, ...who } = Order.parse(req.body)
+  const { items, notes, email, paymentMethod, ...who } = Order.parse(req.body)
   const order = await db.$transaction(async (tx) => {
     const lines = []
     // Sorted so concurrent orders lock products in the same order.
@@ -53,9 +55,15 @@ app.post('/api/orders', limit(20), async (req, res) => {
     }
     const subtotal = lines.reduce((s, l) => s + l.totalPrice, 0)
     return tx.order.create({ data: {
-      orderNumber: 'ORD-' + randomBytes(6).toString('hex').toUpperCase(), subtotal, shippingFee: FEE, total: subtotal + FEE, notes,
-      customer: { create: { ...who, email: email || null } }, items: { create: lines },
-      payments: { create: { provider: 'COD', amount: subtotal + FEE } },
+     orderNumber: 'ORD-' + randomBytes(6).toString('hex').toUpperCase(),
+subtotal,
+shippingFee: FEE,
+total: subtotal + FEE,
+notes,
+paymentMethod,
+customer: { create: { ...who, email: email || null } },
+items: { create: lines },
+payments: { create: { provider: paymentMethod, amount: subtotal + FEE } },
     } })
   })
   res.status(201).json({ orderNumber: order.orderNumber, total: order.total, shippingFee: order.shippingFee })
@@ -103,6 +111,7 @@ app.get('/api/admin/orders/:id', async (req, res) => {
 app.patch('/api/admin/orders/:id/status', async (req, res) => {
   const { status, cashCollected } = z.object({ status: Status, cashCollected: z.boolean().optional() }).parse(req.body)
   if (cashCollected && status !== 'DELIVERED') throw fail(400, 'Cash can only be recorded on delivery')
+  if (cashCollected && (await db.order.findUnique({ where: { id: id(req) }, select: { paymentMethod: true } }))?.paymentMethod !== 'COD') throw fail(400, 'Cash collection is only allowed for COD orders')
   const orderId = id(req)
   await db.$transaction(async (tx) => {
     const { count } = await tx.order.updateMany({ where: { id: orderId, status: { not: 'CANCELLED' }, paymentStatus: { not: 'PAID' } }, data: { status, ...(cashCollected && { paymentStatus: 'PAID' }) } })
@@ -114,6 +123,37 @@ app.patch('/api/admin/orders/:id/status', async (req, res) => {
   res.json({ ok: true })
 })
 
+// Confirm a manually verified InstaPay or wallet transfer.
+app.patch('/api/admin/orders/:id/payment', async (req, res) => {
+  const orderId = id(req)
+  await db.$transaction(async (tx) => {
+    const order = await tx.order.findUnique({
+      where: { id: orderId },
+      select: { paymentMethod: true, paymentStatus: true, status: true }
+    })
+    if (!order) throw fail(404, 'Order not found')
+    if (!['INSTAPAY', 'WALLET'].includes(order.paymentMethod)) throw fail(400, 'Only transfer payments can be confirmed here')
+    if (order.status === 'CANCELLED' || order.paymentStatus === 'PAID') throw fail(409, 'This order is cancelled or already paid')
+
+    const payment = await tx.payment.findFirst({
+      where: { orderId, provider: order.paymentMethod, status: 'PENDING' }
+    })
+    if (!payment) throw fail(409, 'Pending payment record not found')
+
+    const updated = await tx.order.updateMany({
+      where: { id: orderId, status: { not: 'CANCELLED' }, paymentStatus: { not: 'PAID' } },
+      data: { paymentStatus: 'PAID' }
+    })
+    if (!updated.count) throw fail(409, 'Order payment could not be confirmed')
+
+    const paymentUpdated = await tx.payment.updateMany({
+      where: { orderId, provider: order.paymentMethod, status: 'PENDING' },
+      data: { status: 'PAID' }
+    })
+    if (!paymentUpdated.count) throw fail(409, 'Payment record could not be updated')
+  })
+  res.json({ ok: true })
+})
 const slug = z.string().regex(/^[a-z0-9-]{1,80}$/)
 const url = z.string().max(500).regex(/^(https:\/\/|images\/)/)
 const Product = z.object({

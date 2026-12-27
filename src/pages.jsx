@@ -64,12 +64,31 @@ export function Product() {
 const FIELDS = [['name', 'Full name', 'name'], ['phone', 'Phone number', 'tel'], ['address', 'Full delivery address', 'street-address'], ['city', 'City / Governorate', 'address-level1']]
 export function Cart() {
   const { items, setQty, remove, clear, total } = useCart()
-  const [form, setForm] = useState({ name: '', phone: '', address: '', city: '', email: '', notes: '' })
+  const [form, setForm] = useState({ name: '', phone: '', address: '', city: '', email: '', notes: '', paymentMethod: 'COD' })
   const [errors, setErrors] = useState({})
   const [order, setOrder] = useState(null)
   const [busy, setBusy] = useState(false)
   const number = STORE.whatsapp.replace(/\D/g, '')
-  if (order) return <div className="py-16 text-center"><h1>Order received</h1><p>Your order number is <b>{order.orderNumber}</b></p><p className="mb-6">Total: {money(order.total)}. Pay cash on delivery.</p>
+  if (order) return <div className="py-16 text-center"><h1>Order received</h1><p>Your order number is <b>{order.orderNumber}</b></p><p className="mb-2">Total: {money(order.total)}</p>
+    <p className="mb-6">
+      {order.paymentMethod === 'COD'
+        ? 'Payment: Cash on delivery.'
+        : 'Payment: Awaiting transfer and merchant verification.'}
+    </p>
+    {order.paymentMethod === 'INSTAPAY' && <div className="mx-auto mb-6 max-w-md rounded-xl border p-5 text-left">
+      <h2 className="font-semibold">InstaPay / Bank transfer</h2>
+      <p>Transfer address: {STORE.payments.instapay.address || 'Please contact the store for transfer details.'}</p>
+      {STORE.payments.instapay.accountName && <p>Account name: {STORE.payments.instapay.accountName}</p>}
+      <p className="mt-2 text-sm">Use your order number as the transfer reference: {order.orderNumber}</p>
+      <p className="text-sm text-neutral-600">Your payment will remain pending until the store verifies the transfer.</p>
+    </div>}
+    {order.paymentMethod === 'WALLET' && <div className="mx-auto mb-6 max-w-md rounded-xl border p-5 text-left">
+      <h2 className="font-semibold">Mobile wallet transfer</h2>
+      {STORE.payments.wallet.provider && <p>Provider: {STORE.payments.wallet.provider}</p>}
+      <p>Wallet number: {STORE.payments.wallet.number || 'Please contact the store for wallet details.'}</p>
+      <p className="mt-2 text-sm">Use your order number as the transfer reference: {order.orderNumber}</p>
+      <p className="text-sm text-neutral-600">Your payment will remain pending until the store verifies the transfer.</p>
+    </div>}
     {number && <a className="btn" target="_blank" rel="noreferrer" href={`https://wa.me/${number}?text=${encodeURIComponent('Hello, my order number is ' + order.orderNumber)}`}>Contact us on WhatsApp</a>}</div>
   if (!items.length) return <Empty text="Your cart is empty." />
   const submit = async (e) => {
@@ -79,7 +98,7 @@ export function Cart() {
       const res = await fetch('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...rest, fullName: name, items: items.map((i) => ({ productId: i.product.dbId, quantity: i.qty, variant: i.variant || undefined })) }) })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error)
-      setOrder(data); clear()
+      setOrder({ ...data, paymentMethod: form.paymentMethod }); clear()
     } catch (err) {
       setErrors({ store: err.message && !(err instanceof TypeError || err instanceof SyntaxError) ? err.message : 'We could not confirm your order. Contact the store before trying again.' })
     } finally { setBusy(false) }
@@ -97,10 +116,28 @@ export function Cart() {
     </section>
     <form onSubmit={submit} noValidate className="space-y-4"><h2>Delivery details</h2>
       {FIELDS.map(([k, label, ac]) => <label key={k} className="block">{label}<input className="field" autoComplete={ac} value={form[k]} aria-invalid={!!errors[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />{errors[k] && <span role="alert" className="text-sm text-red-700">{errors[k]}</span>}</label>)}
-      <label className="flex gap-2"><input type="radio" checked readOnly />Cash on delivery</label>
+      <div className="space-y-3">
+        <h3 className="font-semibold">Payment method</h3>
+        {[
+          ...(STORE.payments.cod.enabled ? [['COD', 'Cash on delivery']] : []),
+          ...(STORE.payments.instapay.enabled ? [['INSTAPAY', 'InstaPay / Bank transfer']] : []),
+          ...(STORE.payments.wallet.enabled ? [['WALLET', 'Mobile wallet (Vodafone Cash etc.)']] : []),
+        ].map(([value, label]) => (
+          <label key={value} className="flex items-center gap-2 rounded-lg border p-3">
+            <input type="radio" name="paymentMethod" value={value}
+              checked={form.paymentMethod === value}
+              onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })} />
+            {label}
+          </label>
+        ))}
+        <label className="flex items-center gap-2 rounded-lg border p-3 text-neutral-400">
+          <input type="radio" disabled />
+          Cards (Visa / Mastercard) - Coming soon
+        </label>
+      </div>
       <label className="block">Email (optional)<input className="field" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
       <label className="block">Notes (optional)<textarea className="field" maxLength="500" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></label>
-      <button className="btn" disabled={busy}>{busy ? 'Placing order…' : 'Place order'}</button>
+      <button className="btn" disabled={busy}>{busy ? 'Placing orderâ€¦' : 'Place order'}</button>
       {errors.store && <p role="alert" className="text-red-700">{errors.store}</p>}
     </form>
   </div>
@@ -110,7 +147,7 @@ export function Cart() {
 const INFO = {
   about: ['About us', ['Sample text: we are a small online store offering everyday products.', 'Replace this with your story, who you are and where you ship from.']],
   contact: ['Contact us', ['Questions about a product or an order? Message us.']],
-  privacy: ['Privacy policy', ['Sample policy. Review it before launch.', 'Your cart is saved in this browser. Your checkout details are saved in the store’s database with your order. Messages you send on WhatsApp are handled under WhatsApp’s terms.', 'The store uses the details you send to prepare and deliver your order. Contact us to ask for them to be deleted.', 'Fonts load from Google Fonts, which receives your IP address.']],
+  privacy: ['Privacy policy', ['Sample policy. Review it before launch.', 'Your cart is saved in this browser. Your checkout details are saved in the storeâ€™s database with your order. Messages you send on WhatsApp are handled under WhatsAppâ€™s terms.', 'The store uses the details you send to prepare and deliver your order. Contact us to ask for them to be deleted.', 'Fonts load from Google Fonts, which receives your IP address.']],
   shipping: ['Shipping and returns', ['Sample policy. Set your own terms and check local consumer law.', 'Any delivery fee is included in your order total.', 'Ask for a return within 14 days of delivery. Items should be unused and in their original packaging.']],
 }
 export function Info({ page }) {

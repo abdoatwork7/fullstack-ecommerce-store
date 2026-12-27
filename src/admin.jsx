@@ -113,17 +113,26 @@ function Order() {
     if ((status === 'CANCELLED' || cashCollected) && !window.confirm('This cannot be undone. Continue?')) return
     try { await api(`/orders/${o.id}/status`, 'PATCH', { status, cashCollected }); setProblem(''); await reload() } catch (e) { setProblem(e.message) }
   }
+  const confirmTransfer = async () => {
+    if (!window.confirm('Confirm that the transfer was actually received and verified?')) return
+    try {
+      await api(`/orders/${o.id}/payment`, 'PATCH', {})
+      setProblem('')
+      await reload()
+    } catch (e) { setProblem(e.message) }
+  }
   if (!o) return <State error={error} />
   const locked = o.status === 'CANCELLED' || o.paymentStatus === 'PAID'
+  const isTransfer = ['INSTAPAY', 'WALLET'].includes(o.paymentMethod)
   return <div className="space-y-5"><h1>{o.orderNumber}</h1>
     <p>{o.customer.fullName}<br />{o.customer.phone}<br />{o.customer.email}<br />{o.customer.address}, {o.customer.city}</p>{o.notes && <p>Notes: {o.notes}</p>}
     <Table head={['Product', 'Quantity', 'Unit price', 'Total']} rows={o.items.map((i) => [i.id, i.productName + (i.variant ? ` (${i.variant})` : ''), i.quantity, money(i.unitPrice), money(i.totalPrice)])} />
     <p>Subtotal: {money(o.subtotal)}<br />Shipping: {money(o.shippingFee)}<br /><b>Total: {money(o.total)}</b><br />Payment: {o.paymentMethod}, {o.paymentStatus}</p>
     <label className="block">Status<select className="field max-w-xs" value={o.status} disabled={locked} onChange={(e) => update(e.target.value)}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select></label>
-    {!locked && o.status === 'DELIVERED' && <button className="btn" onClick={() => update('DELIVERED', true)}>Record cash collected</button>}
+    {!locked && isTransfer && <button className="btn" onClick={confirmTransfer}>Confirm payment received</button>}
+    {!locked && o.paymentMethod === 'COD' && o.status === 'DELIVERED' && <button className="btn" onClick={() => update('DELIVERED', true)}>Record cash collected</button>}
     {problem && <p role="alert" className="text-red-700">{problem}</p>}</div>
 }
-
 // Read only: these values live in src/config.js and backend/.env.
 const Settings = () => <><h1>Store settings</h1><p className="mb-4">Edit these in src/config.js. The delivery fee is SHIPPING_FEE in backend/.env.</p>
   <Table head={['Setting', 'Value']} rows={['name', 'logo', 'whatsapp', 'email', 'currency', 'announcement'].map((k) => [k, k, STORE[k] || 'Not set'])} /></>

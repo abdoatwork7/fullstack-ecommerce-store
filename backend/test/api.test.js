@@ -60,3 +60,78 @@ test('paid order is locked', async () => {
   assert.equal((await set({ status: 'DELIVERED', cashCollected: true })).status, 200)
   assert.equal((await set({ status: 'CANCELLED' })).status, 409)
 })
+
+test('InstaPay order stays pending and rejects cash collection', async () => {
+  const res = await order(1, { paymentMethod: 'INSTAPAY' })
+  assert.equal(res.status, 201)
+
+  const saved = await db.order.findUnique({
+    where: { orderNumber: res.body.orderNumber },
+    include: { payments: true },
+  })
+  assert.equal(saved.paymentMethod, 'INSTAPAY')
+  assert.equal(saved.paymentStatus, 'PENDING')
+  assert.equal(saved.payments[0].status, 'PENDING')
+
+  const set = (body) => call(`/api/admin/orders/${saved.id}/status`, 'PATCH', body)
+  assert.equal((await set({ status: 'DELIVERED' })).status, 200)
+  assert.equal((await set({ status: 'DELIVERED', cashCollected: true })).status, 400)
+
+  const after = await db.order.findUnique({ where: { id: saved.id } })
+  assert.equal(after.paymentStatus, 'PENDING')
+})
+
+test('Wallet order stays pending and rejects cash collection', async () => {
+  const res = await order(1, { paymentMethod: 'WALLET' })
+  assert.equal(res.status, 201)
+
+  const saved = await db.order.findUnique({
+    where: { orderNumber: res.body.orderNumber },
+    include: { payments: true },
+  })
+  assert.equal(saved.paymentMethod, 'WALLET')
+  assert.equal(saved.paymentStatus, 'PENDING')
+  assert.equal(saved.payments[0].status, 'PENDING')
+
+  const set = (body) => call(`/api/admin/orders/${saved.id}/status`, 'PATCH', body)
+  assert.equal((await set({ status: 'DELIVERED' })).status, 200)
+  assert.equal((await set({ status: 'DELIVERED', cashCollected: true })).status, 400)
+
+  const after = await db.order.findUnique({ where: { id: saved.id } })
+  assert.equal(after.paymentStatus, 'PENDING')
+})
+
+// Transfer confirmation updates both order and payment records.
+test('admin confirms verified InstaPay and Wallet transfers', async () => {
+  for (const method of ['INSTAPAY', 'WALLET']) {
+    const res = await order(1, { paymentMethod: method })
+    assert.equal(res.status, 201)
+
+    const saved = await db.order.findUnique({
+      where: { orderNumber: res.body.orderNumber },
+      include: { payments: true },
+    })
+
+    const confirm = await call(`/api/admin/orders/${saved.id}/payment`, 'PATCH', {})
+    assert.equal(confirm.status, 200)
+
+    const updated = await db.order.findUnique({
+      where: { id: saved.id },
+      include: { payments: true },
+    })
+    assert.equal(updated.paymentStatus, 'PAID')
+    assert.equal(updated.payments[0].status, 'PAID')
+  }
+})
+
+test('transfer confirmation rejects COD and cancelled orders', async () => {
+  await db.product.update({ where: { id: product.id }, data: { stockQuantity: 10 } })
+  const cod = (await order(1)).body
+  const codOrder = await db.order.findUnique({ where: { orderNumber: cod.orderNumber } })
+  assert.equal((await call(`/api/admin/orders/${codOrder.id}/payment`, 'PATCH', {})).status, 400)
+
+  const transfer = (await order(1, { paymentMethod: 'INSTAPAY' })).body
+  const transferOrder = await db.order.findUnique({ where: { orderNumber: transfer.orderNumber } })
+  assert.equal((await call(`/api/admin/orders/${transferOrder.id}/status`, 'PATCH', { status: 'CANCELLED' })).status, 200)
+  assert.equal((await call(`/api/admin/orders/${transferOrder.id}/payment`, 'PATCH', {})).status, 409)
+})

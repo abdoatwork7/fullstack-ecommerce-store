@@ -5,6 +5,12 @@ export const STORE = {
   email: '',                   // shown on Contact page when set
   currency: 'EGP',
   announcement: 'Cash on delivery available',
+  payments: {
+    cod: { enabled: true },
+    instapay: { enabled: false, address: '', accountName: '' },
+    wallet: { enabled: false, provider: '', number: '' },
+    cards: { enabled: false, provider: '' },
+  },
   social: { Instagram: '', Facebook: '', TikTok: '' }, // full URLs
 }
 export const money = (n) => `${n.toLocaleString('en-US')} ${STORE.currency}`
